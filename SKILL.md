@@ -1,12 +1,13 @@
 ---
 name: frpc-setup
-description: 在新设备上一键搭建 frp 内网穿透客户端（frpc）隧道，复用现有 ECS frps 服务端。当用户说"搭建frpc"、"接入frp隧道"、"新设备配置内网穿透"、"复用frp方案"、"把这台设备连到ECS隧道"时使用。只需 ECS 登录信息即可全自动：SSH认证→frps检查/安装→token拉取→端口自动分配→frpc安装→开机自启→端到端验证。支持 macOS 与 Linux。
+description: 在新设备上一键搭建 frp 内网穿透客户端（frpc）隧道，复用现有 ECS frps 服务端。当用户说"搭建frpc"、"接入frp隧道"、"新设备配置内网穿透"、"复用frp方案"、"把这台设备连到ECS隧道"、"Windows远程桌面走frp"时使用。只需 ECS 登录信息即可全自动：SSH认证→frps检查/安装→token拉取→端口自动分配→frpc安装→开机自启→端到端验证。支持 macOS、Linux（setup_frpc.sh）与 Windows（setup_frpc.ps1，默认映射 RDP 3389）。
 ---
 
 # frpc 隧道一键搭建
 
-本 skill 的核心是同目录下的 `setup_frpc.sh`（自包含、幂等、可脱离 Claude Code 单独运行）。
+本 skill 的核心是同目录下的 `setup_frpc.sh`（macOS/Linux）与 `setup_frpc.ps1`（Windows），均自包含、幂等、可脱离 Claude Code 单独运行，共用同一套端口分配/登记簿/迁移规则。
 你的职责是：收集参数 → 执行脚本 → 解读结果 → 向用户汇报。**不要自己手写配置或重实现脚本逻辑。**
+目标设备是 Windows 时走下方「Windows 设备」节，其余步骤（dry-run 先行、结果解读、安全红线）两版通用。
 
 ## 执行步骤
 
@@ -42,6 +43,27 @@ description: 在新设备上一键搭建 frp 内网穿透客户端（frpc）隧�
    - 若出现 `大概率是云安全组未放行 <port>` 警告：明确告诉用户去阿里云控制台 → ECS → 安全组 → 入方向放行对应端口（TCP/UDP），这是唯一无法自动化的步骤（需要云账号凭证）。放行后重跑脚本即可验证。
    - 若 SSH 认证失败：引导用户走步骤 1b 手动 ssh-copy-id。
    - 向用户复述最终映射表和外网 SSH 命令（脚本末尾已打印）。
+
+## Windows 设备（setup_frpc.ps1）
+
+在 Windows 设备的 PowerShell 中执行（参数用 PowerShell 风格）：
+
+```powershell
+# 先 dry-run 预览（只读）
+powershell -ExecutionPolicy Bypass -File <skill目录>\setup_frpc.ps1 -EcsHost <HOST> -DryRun [-Forward <PORT>]...
+# 正式执行
+powershell -ExecutionPolicy Bypass -File <skill目录>\setup_frpc.ps1 -EcsHost <HOST> [-Forward <PORT>]...
+```
+
+与 bash 版的差异：
+- **默认映射 RDP 3389/tcp**（代理名 `rdp-<设备标签>`）；检测到目标 22 监听才额外映射 SSH。管理员运行时自动开启远程桌面（家庭版除外，会警告）。
+- **`-LocalIP <局域网IP>`**：frpc 装在常开机器上、转发另一台设备的端口（如局域网另一台 Windows 的 3389），此时不做本机 RDP 检查/开启。
+- 认证：密钥优先；未授权时**由 ssh 自己提示输密码**（需要真实交互终端，Claude Code 内无 TTY 时让用户在自己的 PowerShell 窗口跑，或用 `!` 前缀）；自动化场景 `$env:FRP_ECS_PASSWORD`（经 Posh-SSH 模块推公钥，首次自动 Install-Module CurrentUser）。
+- 自启：管理员 → 计划任务 `frpc`（SYSTEM，开机即跑）；非管理员 → 当前用户登录时运行（注销即停，脚本会警告）。重启：`Restart-ScheduledTask frpc`。
+- 日志走 frpc 内置 `log.to`（`~\frp\frpc.log`，保留 7 天），验证逻辑与 bash 版相同。
+- 配置文件 ACL 等效 600：仅当前用户 + SYSTEM（计划任务需读取）。
+- 成功后外网 RDP：`mstsc /v:<HOST>:<远程端口>`（以脚本输出为准）。**提醒用户：公网 RDP 会被持续爆破，务必强密码，访问端 IP 固定时建议安全组限源。**
+- 无 tar 的旧 Windows（Win10 1803 前）无法走"全新 ECS 自动装 frps"路径，脚本会明确报错；已有 frps 时不受影响。
 
 ## 安全红线（必须遵守）
 
@@ -79,7 +101,7 @@ git -C ~/.claude/skills/frpc-setup pull
 
 ## 无 Claude Code 的设备
 
-直接把 `setup_frpc.sh` 单文件拷到目标设备执行即可（scp / U盘均可），用法见 `--help`：
+直接把脚本单文件拷到目标设备执行即可（scp / U盘均可）：macOS/Linux 用 `setup_frpc.sh`，Windows 用 `setup_frpc.ps1`，用法见 `--help` / `-Help`：
 ```bash
 scp ~/.claude/skills/frpc-setup/setup_frpc.sh <device>:~/
 ssh <device> 'bash ~/setup_frpc.sh --host <ECS_IP>'
@@ -100,7 +122,7 @@ ssh <device> 'bash ~/setup_frpc.sh --host <ECS_IP>'
 
 ## 通用环境事实
 
-- macOS 客户端服务名 `com.frpc`（LaunchAgent），Linux 为 `frpc.service`（systemd）。
+- macOS 客户端服务名 `com.frpc`（LaunchAgent），Linux 为 `frpc.service`（systemd），Windows 为计划任务 `frpc`（管理员=SYSTEM 开机触发 / 非管理员=用户登录触发）。
 - macOS 自带 nc 在 stdin EOF 后不等响应，验证 banner 必须用 python3（脚本已处理）。
 - 客户端 `loginFailExit = false` + 服务 KeepAlive/Restart=always：服务端短暂失联会自动重连。
 - macOS VNC/屏幕共享用 TCP 5900，由 launchd 按需监听（ps 里看不到常驻进程属正常）；同局域网设备直连内网 IP:5900 即可，无需走 frp。非 Apple VNC 客户端还需在 系统设置→共享→屏幕共享ⓘ 勾选"VNC 显示程序可以使用密码控制屏幕"并设强密码（公网暴露时尤其重要）。
