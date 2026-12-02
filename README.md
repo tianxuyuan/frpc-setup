@@ -46,6 +46,10 @@ powershell -ExecutionPolicy Bypass -File "$env:TEMP\setup_frpc.ps1"
 - 与 macOS/Linux 设备共用同一中继：端口自动避让 + ECS 登记簿保护离线设备端口，规则完全一致
 - **安全提醒**：公网暴露 RDP 会被持续爆破，务必强密码；访问端 IP 固定时建议在云安全组限制来源 IP
 
+## macOS 局域网跳板（转发另一台设备的端口）
+
+在常开 Mac 上把同局域网其他设备的服务（如 VNC）经中继暴露：macOS"本地网络"隐私权限会拦截 launchd 拉起的 frpc 直连局域网，需改用 Apple 签名的 `/usr/bin/ssh` 做本地转发跳板（launchd 常驻 `ssh -N -L`），frpc 只连 127.0.0.1。架构、plist 模板、三级验证与踩坑记录（TCC 拦截、企业终端安全软件按目的 IP 本地拦截、二进制误删 exit 78）见 **[docs/macos-lan-hop.md](docs/macos-lan-hop.md)**。Windows 直接用 `-LocalIP`，无此问题。
+
 ## 作为 Claude Code skill 使用
 
 ```bash

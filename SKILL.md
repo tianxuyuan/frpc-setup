@@ -65,6 +65,12 @@ powershell -ExecutionPolicy Bypass -File <skill目录>\setup_frpc.ps1 -EcsHost <
 - 成功后外网 RDP：`mstsc /v:<HOST>:<远程端口>`（以脚本输出为准）。**提醒用户：公网 RDP 会被持续爆破，务必强密码，访问端 IP 固定时建议安全组限源。**
 - 无 tar 的旧 Windows（Win10 1803 前）无法走"全新 ECS 自动装 frps"路径，脚本会明确报错；已有 frps 时不受影响。
 
+## macOS 转发局域网其他设备的端口（ssh 跳板）
+
+`setup_frpc.sh` 目前只映射**本机**端口（localIP 固定 127.0.0.1）。要在常开 Mac 上转发同局域网另一台设备的服务（如 VNC），**不能**把 frpc 的 localIP 直接写成局域网 IP——macOS"本地网络"隐私权限（TCC）会拦截 launchd 拉起的第三方二进制访问局域网（`no route to host`，且 frpc 不出现在授权列表），Apple 签名系统二进制（ssh/nc）豁免。
+
+解法：launchd 常驻 `com.frp-ssh-hop`（`/usr/bin/ssh -N -L 127.0.0.1:<跳板端口>:127.0.0.1:<目标端口> <用户>@<局域网IP>`，免密），frpc 代理指向 127.0.0.1:<跳板端口>。完整步骤、plist 模板、三级验证与踩坑记录见 **`docs/macos-lan-hop.md`**。此为手动补充流程，脚本幂等重跑会保留手动追加的映射；部署后须把映射补进 ECS 登记簿。Windows 无此问题，直接用 `-LocalIP`。
+
 ## 安全红线（必须遵守）
 
 - token 由脚本运行时从 ECS 拉取，**禁止**把 token 打印到对话、写入其他文件或提交到任何仓库。
@@ -134,3 +140,9 @@ ssh <device> 'bash ~/setup_frpc.sh --host <ECS_IP>'
 - 排查顺序：① 换源 IP 测试（手机蜂窝网连隧道端口）区分"源 IP 被封"与"ECS 故障"；② 本机出口若走共享代理/VPN（出口 IP 属云厂商段），可能被云安全中心防暴力破解连坐封禁——断开代理用宽带直连重试；③ 云控制台 Workbench/VNC 登录 ECS（走内部通道不受源 IP 封锁影响）查 sshd 状态、fail2ban、磁盘/内存、云安全中心拦截记录。
 - frpc `loginFailExit=false` + KeepAlive：封锁解除后自动重连恢复，无需人工干预。
 - 教训：ECS 暴露 root+密码登录会持续被公网爆破，既占满 sshd 未认证连接槽（MaxStartups 丢包），也易触发云安全中心封禁。建议强密码+fail2ban；若不需要一键部署，可收紧安全组 22 到可信 IP 并禁用密码登录。
+
+## 故障排查：访问端本地终端安全软件拦截（2026-12-01 真实案例泛化）
+
+- 症状：中继侧验证全通，但某台访问端连中继代理端口数据被丢弃。若该端装有企业零信任/SASE 类网络扩展，拦截可能**按目的 IP** 在本地生效（与走不走 VPN 接口无关）：TCP connect 毫秒级失败（如 `Bad file descriptor`，本地内容过滤器特征）、UDP sendto 成功但无响应、**ICMP 放行**（ping 正常，易误判网络通畅）。
+- 排查顺序：本机 TCP/UDP 超时/异常先怀疑本地安全软件（换目的 IP 对照 + ping 对照），再查服务器侧；端到端验证改从中继机本地探测（见 docs/macos-lan-hop.md 三级验证）。
+- 红线：不得绕过企业安全策略（SPEC1），需要访问走安全审批，或换不受管控的设备做访问端。
