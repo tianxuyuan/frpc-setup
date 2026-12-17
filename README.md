@@ -11,7 +11,7 @@ frp 内网穿透客户端一键部署（macOS / Linux / Windows），复用已�
 bash <(curl -fsSL https://raw.githubusercontent.com/tianxuyuan/frpc-setup/main/setup_frpc.sh)
 ```
 
-命令不含 IP——运行时交互输入**中继机地址**（本机有旧配置可回车保留）、**额外映射端口**（回车跳过仅 SSH），首次再输一次 ECS 密码（不回显、不进历史），之后全自动：端口自动分配（多设备避让）→ 安装 frpc → 开机自启 → 端到端验证 → 打印连接命令。**更换中继机后同一条命令照用**，输新 IP 即自动迁移（旧端口保留）。
+命令不含 IP——运行时交互输入**中继机地址**（本机有旧配置可回车保留）、**额外映射端口**（回车跳过；默认映射 SSH 22 + agent 5190 TCP/UDP），首次再输一次 ECS 密码（不回显、不进历史），之后全自动：端口自动分配（多设备避让）→ 安装 frpc → 开机自启 → 端到端验证 → 打印连接命令。**更换中继机后同一条命令照用**，输新 IP 即自动迁移（旧端口保留）。
 
 预置参数跳过交互（自动化场景）：`bash setup_frpc.sh --host <IP> --forward 5900/tcp`
 
@@ -23,6 +23,7 @@ bash setup_frpc.sh --host <ECS公网IP> [--user root] [--forward <本机端口>[
 # 先预览（只读不改）：加 --dry-run
 ```
 
+- 默认映射：**SSH 22/tcp 始终创建**；**5190(agent) TCP+UDP 默认创建**（`--no-agent` 跳过；显式 `--forward 5190/tcp` 等可覆盖协议）。其余端口经 `--forward` 显式指定
 - 认证：优先 SSH 密钥；未授权时**交互提示输入 ECS 密码**（不回显、不进 shell 历史），自动推公钥后全程免密；自动化场景可用 `FRP_ECS_PASSWORD` 环境变量。推送工具 sshpass / expect / python3 任一即可
 - 远程端口在 frps 的 allowPorts 内**自动分配并避让已占用端口**，多设备共用同一中继无需手动规划
 - 开机自启：macOS LaunchAgent `com.frpc` / Linux systemd `frpc.service`

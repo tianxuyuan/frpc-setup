@@ -17,6 +17,7 @@
 #   --forward <port>[/tcp|/udp|/both]
 #                         额外映射本机端口到公网（可重复；默认 both=TCP+UDP）
 #                         远程端口自动分配：同号可用则同号，否则在 allowPorts 内选空闲
+#   --no-agent            跳过默认的 5190(agent) TCP+UDP 映射（SSH 22 仍始终映射）
 #   --server-port <n>     frps bindPort（默认自动从 ECS 的 frps.toml 读取）
 #   --dry-run             只输出计划与脱敏配置，不做任何修改
 #   -h | --help           帮助
@@ -26,8 +27,10 @@
 #       推送工具: sshpass / expect / python3 任一即可。
 #       密码与 token 一律不落盘（除 600 权限的 frpc.toml）、不回显、不进日志。
 #
+# 默认映射: SSH 22/tcp 始终创建；5190(agent) TCP+UDP 默认创建（--no-agent 跳过）。
+#       远程端口同号可用则同号，被占则在 allowPorts 内自动避让（多设备不冲突）。
 # 幂等: 重复执行保留 frpc.toml 中已有映射（名称/端口不变），只新增 --forward。
-#       删除映射请手动编辑 ~/frp/frpc.toml 后重跑本脚本。
+#       删除映射请手动编辑 ~/frp/frpc.toml 后重跑本脚本（删默认 5190 需加 --no-agent）。
 # 多设备: 唯一设备标签 + 端口自动避让；ECS 端 /etc/frp/allocations.tsv 登记簿
 #       使离线设备的端口也受保护（部署成功后自动创建/更新，不修改 frps.toml）。
 # 迁移: --host 变化时自动备份旧配置，旧端口优先原样保留（新服务器上被占/越界才改）；
@@ -45,7 +48,7 @@ FRP_DIR="$HOME/frp"
 CACHE_DIR="$HOME/Downloads/frp-setup-cache-v${FRP_VER}"
 
 HOST="" RUSER="root" SSH_PORT=22 KEY_FILE="$HOME/.ssh/id_ed25519"
-SERVER_PORT="" DEVICE_NAME="" DRY_RUN=0
+SERVER_PORT="" DEVICE_NAME="" DRY_RUN=0 NO_AGENT=0
 FORWARDS=()
 
 info() { printf '%s\n' "$*"; }
@@ -57,7 +60,7 @@ tty_src() { # 输出可用的终端输入源；无 TTY（自动化场景）输�
   fi
 }
 
-usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0; }
 
 # ---------- 参数解析 ----------
 while [ $# -gt 0 ]; do
@@ -70,6 +73,7 @@ while [ $# -gt 0 ]; do
     --server-port) SERVER_PORT="${2:?}"; shift 2;;
     --forward)     FORWARDS+=("${2:?}"); shift 2;;
     --dry-run)     DRY_RUN=1; shift;;
+    --no-agent)    NO_AGENT=1; shift;;
     -h|--help)     usage;;
     *) die "未知参数: $1（--help 查看用法）";;
   esac
@@ -88,10 +92,17 @@ if [ -z "$HOST" ]; then
   esac
   info "中继机器地址: $HOST"
   if [ -z "${FORWARDS[*]+x}" ]; then
-    printf '额外映射的本机端口(如 5900/tcp，多个用空格分隔，回车跳过仅映射 SSH): '
+    DEF_DESC="SSH 22 与 agent 5190"
+    [ "$NO_AGENT" = 1 ] && DEF_DESC="仅 SSH 22"
+    printf '额外映射的本机端口(如 5900/tcp，多个用空格分隔，回车跳过；默认映射 %s): ' "$DEF_DESC"
     IFS= read -r FWD_INPUT < "$TTY" || true
     for f in ${FWD_INPUT:-}; do FORWARDS+=("$f"); done
   fi
+fi
+
+# ---------- 默认 agent 端口: 5190 TCP+UDP（--no-agent 跳过；显式 --forward 5190* 以用户为准） ----------
+if [ "$NO_AGENT" = 0 ] && ! printf '%s\n' ${FORWARDS[@]+"${FORWARDS[@]}"} | grep -qE '^5190(/(tcp|udp|both))?$'; then
+  FORWARDS=("5190" ${FORWARDS[@]+"${FORWARDS[@]}"})
 fi
 
 # ---------- 环境探测 ----------
